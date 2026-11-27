@@ -720,8 +720,8 @@ public:
 		const PaintContext &context,
 		const Reactions::InlineList &reactions) const;
 	void clearCustomEmojiRepaint() const;
-	void hideSpoilers();
-	void revealSpoilers();
+	virtual void hideSpoilers();
+	virtual void revealSpoilers();
 	void repaint(QRect r = QRect()) const;
 
 	[[nodiscard]] ClickHandlerPtr fromPhotoLink() const {

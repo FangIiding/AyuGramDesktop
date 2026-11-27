@@ -78,6 +78,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "calls/calls_instance.h"
 #include "core/application.h"
 #include "core/click_handler_types.h" // ClickHandlerContext
+#include "ayu/features/filters/filters_controller.h"
 #include "lang/lang_keys.h"
 #include "storage/file_upload.h"
 #include "window/window_session_controller.h" // SessionController::uiShow.
@@ -1005,7 +1006,7 @@ bool MediaPhoto::allowsEditMedia() const {
 }
 
 bool MediaPhoto::hasSpoiler() const {
-	return _spoiler;
+	return _spoiler || FiltersController::shouldSpoiler(parent());
 }
 
 crl::time MediaPhoto::ttlSeconds() const {
@@ -1074,11 +1075,15 @@ std::unique_ptr<HistoryView::Media> MediaPhoto::createView(
 			_photo,
 			st::msgServicePhotoWidth);
 	}
+	const auto spoiler = hasSpoiler();
+	if (spoiler) {
+		Ui::PreloadImageSpoiler();
+	}
 	return std::make_unique<HistoryView::Photo>(
 		message,
 		realParent,
 		_photo,
-		_spoiler);
+		spoiler);
 }
 
 MediaFile::MediaFile(
@@ -1229,7 +1234,7 @@ ItemPreview MediaFile::toPreview(ToPreviewOptions options) const {
 					parent(),
 					media,
 					radius,
-					_spoiler)
+					spoilered)
 				; prepared || !prepared.cacheKey) {
 				images.push_back(std::move(prepared));
 				if (!prepared.cacheKey) {
@@ -1421,7 +1426,11 @@ bool MediaFile::dropForwardedInfo() const {
 }
 
 bool MediaFile::hasSpoiler() const {
-	return _spoiler;
+	return _spoiler
+		|| (FiltersController::shouldSpoiler(parent())
+			&& (_document->isAnimation()
+				|| _document->isVideoFile()
+				|| _document->isVideoMessage()));
 }
 
 crl::time MediaFile::ttlSeconds() const {
@@ -1498,18 +1507,26 @@ std::unique_ptr<HistoryView::Media> MediaFile::createView(
 				realParent,
 				_document);
 		} else {
+			const auto spoiler = hasSpoiler();
+			if (spoiler) {
+				Ui::PreloadImageSpoiler();
+			}
 			return std::make_unique<HistoryView::Gif>(
 				message,
 				realParent,
 				_document,
-				_spoiler);
+				spoiler);
 		}
 	} else if (_document->isAnimation() || _document->isVideoFile()) {
+		const auto spoiler = hasSpoiler();
+		if (spoiler) {
+			Ui::PreloadImageSpoiler();
+		}
 		return std::make_unique<HistoryView::Gif>(
 			message,
 			realParent,
 			_document,
-			_spoiler);
+			spoiler);
 	} else if (_document->isTheme() && _document->hasThumbnail()) {
 		return std::make_unique<HistoryView::ThemeDocument>(
 			message,

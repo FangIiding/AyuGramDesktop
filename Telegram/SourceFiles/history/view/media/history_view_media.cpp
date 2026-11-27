@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h" // mediaMenuIconStealth.
+#include "ayu/features/filters/filters_controller.h"
 
 namespace HistoryView {
 namespace {
@@ -569,7 +570,9 @@ Ui::Text::String Media::createCaption(not_null<HistoryItem*> item) const {
 	});
 	result.setMarkedText(
 		st::messageTextStyle,
-		item->translatedTextWithLocalEntities(),
+		FiltersController::applyBlockedSpoiler(
+			item,
+			item->translatedTextWithLocalEntities()),
 		Ui::ItemTextOptions(item),
 		context);
 	InitElementTextPart(_parent, result);

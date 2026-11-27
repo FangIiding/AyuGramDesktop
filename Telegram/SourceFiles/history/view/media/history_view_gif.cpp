@@ -618,7 +618,7 @@ float64 Gif::revealedProgress() const {
 		&& item->media()->ttlSeconds()
 		&& !inTTLViewer)
 		? 0.
-		: (!isRound && _spoiler)
+		: _spoiler
 		? _spoiler->revealAnimation.value(_spoiler->revealed ? 1. : 0.)
 		: 1.;
 }

@@ -832,6 +832,7 @@ HistoryWidget::HistoryWidget(
 									continue;
 								}
 
+								_history->owner().requestItemTextRefresh(msg->data());
 								_history->owner().requestViewResize(msg.get());
 								_history->owner().requestItemViewRefresh(msg->data());
 							}

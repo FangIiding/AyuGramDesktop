@@ -35,6 +35,7 @@ class ViewButton;
 class WebPage;
 class TranscribeButton;
 class Message;
+struct MediaSpoiler;
 
 namespace Reactions {
 class InlineList;
@@ -252,6 +253,8 @@ public:
 	int reactionsOptimalWidth() const override;
 
 	void unloadHeavyPart() override;
+	void hideSpoilers() override;
+	void revealSpoilers() override;
 
 	// hasFromPhoto() returns true even if we don't display the photo
 	// but we need to skip a place at the left side for this photo
@@ -527,6 +530,13 @@ private:
 	[[nodiscard]] int rightBadgeWidth() const;
 	void validateFromNameText(PeerData *from) const;
 	void ensureFromNameStatusLink(not_null<PeerData*> peer) const;
+	[[nodiscard]] bool needsBlockedMediaSpoiler() const;
+	[[nodiscard]] MediaSpoiler *ensureBlockedMediaSpoiler() const;
+	void paintBlockedMediaSpoiler(
+		Painter &p,
+		QRect rect,
+		const PaintContext &context,
+		not_null<MediaSpoiler*> spoiler) const;
 
 	mutable std::unique_ptr<RightAction> _rightAction;
 	mutable ClickHandlerPtr _fastReplyLink;
@@ -552,6 +562,7 @@ private:
 
 	BottomInfo _bottomInfo;
 	mutable QPoint _lastMediaPosition;
+	mutable std::unique_ptr<MediaSpoiler> _blockedMediaSpoiler;
 
 };
 

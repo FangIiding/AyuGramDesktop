@@ -101,6 +101,23 @@ void BuildFiltersSettings(SectionBuilder &builder) {
 		}, blockedButton->lifetime());
 	}
 
+	const auto spoilerBlockedButton = builder.addButton({
+		.id = u"ayu/spoilerFromBlocked"_q,
+		.title = tr::ayu_FiltersSpoilerFromBlocked(),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(settings->spoilerFromBlocked()),
+	});
+	if (spoilerBlockedButton) {
+		spoilerBlockedButton->toggledValue(
+		) | rpl::filter([=](bool enabled) {
+			return (enabled != settings->spoilerFromBlocked());
+		}) | on_next([=](bool enabled) {
+			AyuSettings::getInstance().setSpoilerFromBlocked(enabled);
+			FiltersCacheController::rebuildCache();
+			FiltersCacheController::fireUpdate();
+		}, spoilerBlockedButton->lifetime());
+	}
+
 	builder.addSkip();
 }
 

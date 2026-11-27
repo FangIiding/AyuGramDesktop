@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
 #include "history/view/media/history_view_media_generic.h"
+#include "history/view/media/history_view_media_spoiler.h"
 #include "history/view/media/history_view_web_page.h"
 #include "history/view/media/history_view_suggest_decision.h"
 #include "history/view/reactions/history_view_reactions.h"
@@ -38,9 +39,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/premium_preview_box.h"
 #include "boxes/share_box.h"
 #include "boxes/peers/tag_info_box.h"
+#include "ui/basic_click_handlers.h"
 #include "ui/chat/torn_edge.h"
 #include "ui/effects/reaction_fly_animation.h"
 #include "ui/effects/ripple_animation.h"
+#include "ui/effects/spoiler_mess.h"
+#include "ui/image/image_prepare.h"
 #include "ui/text/text_utilities.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/text/text_extended_data.h"
@@ -2072,9 +2076,23 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			auto mediaPosition = QPoint(inner.left(), top);
 			_lastMediaPosition = mediaPosition;
 			p.translate(mediaPosition);
-			media->draw(p, context.translated(
-				-mediaPosition
-			).withSelection(mediaSelection));
+			const auto blockedSpoiler = ensureBlockedMediaSpoiler();
+			const auto blockedRevealed = blockedSpoiler
+				? blockedSpoiler->revealAnimation.value(
+					blockedSpoiler->revealed ? 1. : 0.)
+				: 1.;
+			if (blockedRevealed > 0.) {
+				media->draw(p, context.translated(
+					-mediaPosition
+				).withSelection(mediaSelection));
+			}
+			if (blockedSpoiler && blockedRevealed < 1.) {
+				paintBlockedMediaSpoiler(
+					p,
+					QRect(0, 0, media->width(), mediaHeight),
+					context,
+					blockedSpoiler);
+			}
 			if (context.reactionInfo && !displayInfo && !_reactions) {
 				const auto add = QPoint(0, mediaHeight);
 				context.reactionInfo->position = mediaPosition + add;
@@ -2231,9 +2249,23 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		}
 	} else if (media && media->isDisplayed()) {
 		p.translate(g.topLeft());
-		media->draw(p, context.translated(
-			-g.topLeft()
-		).withSelection(skipTextSelection(context.selection)));
+		const auto blockedSpoiler = ensureBlockedMediaSpoiler();
+		const auto blockedRevealed = blockedSpoiler
+			? blockedSpoiler->revealAnimation.value(
+				blockedSpoiler->revealed ? 1. : 0.)
+			: 1.;
+		if (blockedRevealed > 0.) {
+			media->draw(p, context.translated(
+				-g.topLeft()
+			).withSelection(skipTextSelection(context.selection)));
+		}
+		if (blockedSpoiler && blockedRevealed < 1.) {
+			paintBlockedMediaSpoiler(
+				p,
+				QRect(0, 0, g.width(), g.height()),
+				context,
+				blockedSpoiler);
+		}
 		if (context.reactionInfo && !_reactions) {
 			const auto add = QPoint(0, g.height());
 			context.reactionInfo->position = g.topLeft() + add;
@@ -3910,6 +3942,7 @@ void Message::createTopicButtonRipple() {
 bool Message::hasHeavyPart() const {
 	return _comments
 		|| (_fromNameStatus && _fromNameStatus->custom)
+		|| (_blockedMediaSpoiler && _blockedMediaSpoiler->animation)
 		|| Element::hasHeavyPart();
 }
 
@@ -3920,9 +3953,126 @@ void Message::unloadHeavyPart() {
 		_fromNameStatus->custom = nullptr;
 		_fromNameStatus->id = EmojiStatusId();
 	}
+	if (_blockedMediaSpoiler) {
+		_blockedMediaSpoiler->animation = nullptr;
+		_blockedMediaSpoiler->cornerCache = QImage();
+	}
 	if (const auto summaryHeader = Get<SummaryHeader>()) {
 		summaryHeader->unloadHeavyPart();
 	}
+}
+
+void Message::hideSpoilers() {
+	Element::hideSpoilers();
+	if (_blockedMediaSpoiler) {
+		_blockedMediaSpoiler->revealed = false;
+		_blockedMediaSpoiler->revealAnimation.stop();
+	}
+}
+
+void Message::revealSpoilers() {
+	Element::revealSpoilers();
+	if (_blockedMediaSpoiler) {
+		_blockedMediaSpoiler->revealed = true;
+		_blockedMediaSpoiler->revealAnimation.stop();
+	}
+}
+
+bool Message::needsBlockedMediaSpoiler() const {
+	const auto m = media();
+	if (!m || !m->isDisplayed()) {
+		return false;
+	}
+	const auto item = data();
+	if (!FiltersController::shouldSpoiler(item)) {
+		return false;
+	}
+	if (const auto dataMedia = item->media();
+		dataMedia && dataMedia->hasSpoiler()) {
+		return false;
+	}
+	return true;
+}
+
+MediaSpoiler *Message::ensureBlockedMediaSpoiler() const {
+	if (!needsBlockedMediaSpoiler()) {
+		_blockedMediaSpoiler = nullptr;
+		return nullptr;
+	}
+	if (!_blockedMediaSpoiler) {
+		Ui::PreloadImageSpoiler();
+		_blockedMediaSpoiler = std::make_unique<MediaSpoiler>();
+		const auto weak = base::make_weak(const_cast<Message*>(this));
+		_blockedMediaSpoiler->link = std::make_shared<LambdaClickHandler>(
+			[weak](const ClickContext &context) {
+				const auto view = weak.get();
+				if (context.button != Qt::LeftButton
+					|| !view
+					|| !view->_blockedMediaSpoiler
+					|| view->_blockedMediaSpoiler->revealed) {
+					return;
+				}
+				const auto spoiler = view->_blockedMediaSpoiler.get();
+				spoiler->revealed = true;
+				spoiler->revealAnimation.start([weak] {
+					if (const auto view = weak.get()) {
+						view->repaint();
+					}
+				}, 0., 1., st::fadeWrapDuration);
+				view->repaint();
+				view->history()->owner().registerShownSpoiler(view);
+			});
+	}
+	return _blockedMediaSpoiler.get();
+}
+
+void Message::paintBlockedMediaSpoiler(
+		Painter &p,
+		QRect rect,
+		const PaintContext &context,
+		not_null<MediaSpoiler*> spoiler) const {
+	if (rect.isEmpty()) {
+		return;
+	}
+	if (!spoiler->animation) {
+		const auto weak = base::make_weak(const_cast<Message*>(this));
+		spoiler->animation = std::make_unique<Ui::SpoilerAnimation>([weak] {
+			if (const auto view = weak.get()) {
+				view->customEmojiRepaint();
+			}
+		});
+		history()->owner().registerHeavyViewPart(const_cast<Message*>(this));
+	}
+	clearCustomEmojiRepaint();
+	const auto revealed = spoiler->revealAnimation.value(
+		spoiler->revealed ? 1. : 0.);
+	if (revealed >= 1.) {
+		return;
+	}
+	const auto savedOpacity = p.opacity();
+	p.setOpacity(savedOpacity * (1. - revealed));
+	const auto radius = std::min(
+		st::roundRadiusLarge,
+		std::min(rect.width(), rect.height()) / 2);
+	{
+		auto hq = PainterHighQualityEnabler(p);
+		p.setPen(Qt::NoPen);
+		p.setBrush(context.st->msgServiceBg());
+		p.drawRoundedRect(rect, radius, radius);
+	}
+	const auto pausedSpoiler = context.paused
+		|| On(PowerSaving::kChatSpoiler);
+	p.save();
+	auto clip = QPainterPath();
+	clip.addRoundedRect(rect, radius, radius);
+	p.setClipPath(clip, Qt::IntersectClip);
+	Ui::FillSpoilerRect(
+		p,
+		rect,
+		Ui::DefaultImageSpoiler().frame(
+			spoiler->animation->index(context.now, pausedSpoiler)));
+	p.restore();
+	p.setOpacity(savedOpacity);
 }
 
 bool Message::hasFromPhoto() const {
@@ -4193,19 +4343,24 @@ TextState Message::textState(
 			}
 			if (point.y() >= mediaTop
 				&& point.y() < mediaTop + mediaHeight) {
-				result = media->textState(
-					point - QPoint(mediaLeft, mediaTop),
-					request);
-				if (_invertMedia) {
-					if (request.onlyMessageText) {
-						SetTextStatePosition(&result, minSymbol, false);
-						result.cursor = CursorState::None;
-					}
-				} else if (request.onlyMessageText) {
-					SetTextStatePosition(&result, visibleTextLen, false);
-					result.cursor = CursorState::None;
+				if (const auto blockedSpoiler = ensureBlockedMediaSpoiler();
+					blockedSpoiler && !blockedSpoiler->revealed) {
+					result.link = blockedSpoiler->link;
 				} else {
-					AddTextStateOffset(&result, visibleTextLen);
+					result = media->textState(
+						point - QPoint(mediaLeft, mediaTop),
+						request);
+					if (_invertMedia) {
+						if (request.onlyMessageText) {
+							SetTextStatePosition(&result, minSymbol, false);
+							result.cursor = CursorState::None;
+						}
+					} else if (request.onlyMessageText) {
+						SetTextStatePosition(&result, visibleTextLen, false);
+						result.cursor = CursorState::None;
+					} else {
+						AddTextStateOffset(&result, visibleTextLen);
+					}
 				}
 			} else if (getStateText(point, trect, &result, request)) {
 				if (_invertMedia) {
@@ -4244,12 +4399,17 @@ TextState Message::textState(
 			result.link = _summarize->link();
 		}
 	} else if (media && media->isDisplayed()) {
-		result = media->textState(point - g.topLeft(), request);
-		if (request.onlyMessageText) {
-			SetTextStatePosition(&result, 0, false);
-			result.cursor = CursorState::None;
+		if (const auto blockedSpoiler = ensureBlockedMediaSpoiler();
+			blockedSpoiler && !blockedSpoiler->revealed) {
+			result.link = blockedSpoiler->link;
+		} else {
+			result = media->textState(point - g.topLeft(), request);
+			if (request.onlyMessageText) {
+				SetTextStatePosition(&result, 0, false);
+				result.cursor = CursorState::None;
+			}
+			AddTextStateOffset(&result, visibleTextLength());
 		}
-		AddTextStateOffset(&result, visibleTextLength());
 	}
 
 	return result;

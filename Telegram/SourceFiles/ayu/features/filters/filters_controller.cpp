@@ -18,6 +18,7 @@
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "ui/text/text_entity.h"
 #include "unicode/regex.h"
 
 #include <memory>
@@ -28,6 +29,9 @@ namespace FiltersController {
 std::unordered_set<long long> showingFilteredMessages;
 
 bool filterBlocked(const not_null<HistoryItem*> item) {
+	if (AyuSettings::getInstance().spoilerFromBlocked()) {
+		return false;
+	}
 	if (item->from() != item->history()->peer) {
 		if (isBlocked(item)) {
 			return true;
@@ -39,6 +43,67 @@ bool filterBlocked(const not_null<HistoryItem*> item) {
 		}
 	}
 	return false;
+}
+
+bool shouldSpoiler(const not_null<HistoryItem*> item) {
+	const auto &settings = AyuSettings::getInstance();
+	if (!settings.spoilerFromBlocked()) {
+		return false;
+	}
+	if (item->out() || item->isService()) {
+		return false;
+	}
+
+	const auto isShadowBanned = [&](PeerData *peer) {
+		return peer
+			&& (peer->isUser() || peer->isBroadcast())
+			&& settings.isShadowBanned(getDialogIdFromPeer(peer));
+	};
+	const auto isUserBlocked = [&](PeerData *peer) {
+		return peer && peer->isUser() && peer->asUser()->isBlocked();
+	};
+
+	const auto chatPeer = item->history()->peer;
+	if (item->from()->id != chatPeer->id) {
+		if (isShadowBanned(item->from()) || isUserBlocked(item->from())) {
+			return true;
+		}
+	}
+	if (const auto bot = item->viaBot()) {
+		if (isShadowBanned(bot) || isUserBlocked(bot)) {
+			return true;
+		}
+	}
+	if (const auto forwarded = item->Get<HistoryMessageForwarded>()) {
+		if (const auto originalSender = forwarded->originalSender) {
+			if (originalSender->id != chatPeer->id
+				&& (isShadowBanned(originalSender)
+					|| isUserBlocked(originalSender))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+TextWithEntities applyBlockedSpoiler(
+		const not_null<HistoryItem*> item,
+		TextWithEntities text) {
+	if (text.text.isEmpty() || !shouldSpoiler(item)) {
+		return text;
+	}
+	text.entities.erase(
+		std::remove_if(
+			text.entities.begin(),
+			text.entities.end(),
+			[](const EntityInText &entity) {
+				return entity.type() == EntityType::Spoiler;
+			}),
+		text.entities.end());
+	text.entities.insert(
+		text.entities.begin(),
+		EntityInText(EntityType::Spoiler, 0, int(text.text.size())));
+	return text;
 }
 
 std::optional<bool> isFiltered(

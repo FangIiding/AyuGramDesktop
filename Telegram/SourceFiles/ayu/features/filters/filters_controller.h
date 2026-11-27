@@ -6,6 +6,7 @@
 // Copyright @Radolyn, 2026
 #pragma once
 
+#include "ui/text/text_entity.h"
 #include "unicode/regex.h"
 
 #include <memory>
@@ -18,6 +19,10 @@ namespace FiltersController {
 bool isEnabled(not_null<PeerData*> peer);
 bool isBlocked(not_null<HistoryItem*> item);
 bool isBlocked(not_null<PeerData*> peer);
+bool shouldSpoiler(not_null<HistoryItem*> item);
+TextWithEntities applyBlockedSpoiler(
+	not_null<HistoryItem*> item,
+	TextWithEntities text);
 bool filtered(not_null<HistoryItem*> historyItem);
 std::optional<bool> filteredMessagesShown(not_null<PeerData*> peer);
 void toggleFilteredMessagesShown(not_null<PeerData*> peer);

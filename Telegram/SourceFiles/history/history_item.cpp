@@ -4915,6 +4915,11 @@ TextWithEntities HistoryItem::notificationText(
 		}
 		return TextWithEntities();
 	}();
+	if (FiltersController::shouldSpoiler(const_cast<HistoryItem*>(this))) {
+		result = FiltersController::applyBlockedSpoiler(
+			const_cast<HistoryItem*>(this),
+			std::move(result));
+	}
 	if (options.spoilerLoginCode && !out()) {
 		const auto peer = history()->peer;
 		if (peer->isNotificationsUser()) {
@@ -4965,6 +4970,11 @@ ItemPreview HistoryItem::toPreview(ToPreviewOptions options) const {
 		}
 		return {};
 	}();
+	if (FiltersController::shouldSpoiler(const_cast<HistoryItem*>(this))) {
+		result.text = FiltersController::applyBlockedSpoiler(
+			const_cast<HistoryItem*>(this),
+			std::move(result.text));
+	}
 	if (options.spoilerLoginCode && !out()) {
 		const auto peer = history()->peer;
 		if (peer->isNotificationsUser()) {
